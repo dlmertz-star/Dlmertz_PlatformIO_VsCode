@@ -1,12 +1,8 @@
 #include <Arduino.h>
-#include <DHT.h>
 #include <esp_timer.h>
-#include <math.h>
 
 const int PWM_PIN = 18;
 const int TACH_PIN = 27;
-const int DHT_PIN = 4;
-const int DHT_TYPE = DHT22;
 
 const int PWM_FREQ = 25000;
 const int PWM_RES = 8;
@@ -14,21 +10,29 @@ const int MIN_FAN_DUTY = 64;
 const int MAX_FAN_DUTY = 255;
 const bool PWM_INVERTED = true;
 
-const float FAN_START_TEMP_C = 30.0;
-const float FAN_FULL_SPEED_TEMP_C = 40.0;
 const uint32_t TACH_DEBOUNCE_US = 4000;
 const uint8_t TACH_PULSES_PER_REVOLUTION = 2;
-const uint32_t TEMP_INTERVAL_MS = 2000;
-const uint32_t RPM_INTERVAL_MS = 1000;
+const uint32_t RPM_INTERVAL_MS = 2000;
+const uint32_t RPM_TEST_STEP_MS = 20000;
 
-DHT temperatureSensor(DHT_PIN, DHT_TYPE);
 portMUX_TYPE tachMux = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t tachPulseCount = 0;
 volatile uint32_t lastTachPulseTime = 0;
 
-uint32_t lastTemperatureRead = 0;
 uint32_t lastRpmRead = 0;
+uint32_t testStepStarted = 0;
 int currentDuty = MAX_FAN_DUTY;
+
+const int TEST_DUTIES[] = {
+  0,
+  MIN_FAN_DUTY,
+  128,
+  192,
+  MAX_FAN_DUTY
+};
+const uint8_t TEST_DUTY_COUNT =
+  sizeof(TEST_DUTIES) / sizeof(TEST_DUTIES[0]);
+uint8_t testStep = 0;
 
 void IRAM_ATTR tachISR() {
   const uint32_t currentTime = static_cast<uint32_t>(esp_timer_get_time());
@@ -47,20 +51,6 @@ void setFanDuty(int duty) {
   ledcWrite(PWM_PIN, outputDuty);
 }
 
-int dutyForTemperature(float temperatureC) {
-  if (temperatureC < FAN_START_TEMP_C) {
-    return 0;
-  }
-  if (temperatureC >= FAN_FULL_SPEED_TEMP_C) {
-    return MAX_FAN_DUTY;
-  }
-
-  const float fraction = (temperatureC - FAN_START_TEMP_C) /
-                         (FAN_FULL_SPEED_TEMP_C - FAN_START_TEMP_C);
-  return MIN_FAN_DUTY +
-         static_cast<int>(fraction * (MAX_FAN_DUTY - MIN_FAN_DUTY));
-}
-
 void setup() {
   Serial.begin(115200);
 
@@ -74,29 +64,29 @@ void setup() {
     }
   }
 
-  temperatureSensor.begin();
-  setFanDuty(MAX_FAN_DUTY);
-  Serial.println("Fan controller started; running full speed until temperature is valid.");
+  testStepStarted = millis();
+  setFanDuty(TEST_DUTIES[testStep]);
+  Serial.println("Fan tachometer/PWM test started.");
+  Serial.print("Fan speed request: ");
+  Serial.print((currentDuty * 100.0) / MAX_FAN_DUTY, 1);
+  Serial.print("%, inverted PWM output: ");
+  Serial.print(((PWM_INVERTED ? MAX_FAN_DUTY - currentDuty : currentDuty) * 100.0) / MAX_FAN_DUTY, 1);
+  Serial.println("%");
 }
 
 void loop() {
   const uint32_t now = millis();
 
-  if (now - lastTemperatureRead >= TEMP_INTERVAL_MS) {
-    lastTemperatureRead = now;
-    const float temperatureC = temperatureSensor.readTemperature();
-
-    if (isnan(temperatureC)) {
-      Serial.println("ERROR: DHT22 read failed; setting fan to full speed.");
-      setFanDuty(MAX_FAN_DUTY);
-    } else {
-      setFanDuty(dutyForTemperature(temperatureC));
-      Serial.print("Temperature: ");
-      Serial.print(temperatureC, 1);
-      Serial.print(" C, PWM target: ");
-      Serial.print((currentDuty * 100.0) / MAX_FAN_DUTY, 1);
-      Serial.println("%");
-    }
+  if (now - testStepStarted >= RPM_TEST_STEP_MS) {
+    testStepStarted = now;
+    testStep = (testStep + 1) % TEST_DUTY_COUNT;
+    setFanDuty(TEST_DUTIES[testStep]);
+    Serial.println("Advancing PWM test step.");
+    Serial.print("Fan speed request: ");
+    Serial.print((currentDuty * 100.0) / MAX_FAN_DUTY, 1);
+    Serial.print("%, inverted PWM output: ");
+    Serial.print(((PWM_INVERTED ? MAX_FAN_DUTY - currentDuty : currentDuty) * 100.0) / MAX_FAN_DUTY, 1);
+    Serial.println("%");
   }
 
   if (now - lastRpmRead >= RPM_INTERVAL_MS) {
@@ -114,6 +104,7 @@ void loop() {
     Serial.print(currentRpm, 0);
     Serial.print(", PWM target: ");
     Serial.print((currentDuty * 100.0) / MAX_FAN_DUTY, 1);
-    Serial.println("%");
+    Serial.print("%, tach pulses: ");
+    Serial.println(pulses);
   }
 }
