@@ -60,7 +60,7 @@ void setup() {
   lastRampStep = millis();
   setFanDuty(0);
   Serial.println("Fan tachometer/PWM ramp test started.");
-  Serial.println("Speed request: 0%, increasing by 1% per second.");
+  Serial.println("Speed request: 0%, increasing by 5% per second.");
   Serial.print("Electrical PWM output duty: ");
   Serial.print((pwmOutputDutyFor(currentDuty) * 100.0) / MAX_FAN_DUTY, 1);
   Serial.println("%");
@@ -72,9 +72,9 @@ void loop() {
   if (now - lastRampStep >= RAMP_INTERVAL_MS) {
     lastRampStep = now;
     if (speedRequestPercent == 100) {
-      rampDirection = -1;
+      rampDirection = -5;
     } else if (speedRequestPercent == 0) {
-      rampDirection = 1;
+      rampDirection = 5;
     }
 
     speedRequestPercent += rampDirection;
