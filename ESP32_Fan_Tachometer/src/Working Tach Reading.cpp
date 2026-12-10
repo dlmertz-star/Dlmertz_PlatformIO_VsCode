@@ -1,12 +1,19 @@
 #include <Arduino.h>
+#include <Adafruit_SSD1306.h>
 #include <esp_timer.h>
 #include <math.h>
+#include <Wire.h>
 
 void initializeDHT11();
 bool updateTemperature(float & temperatureC);
 
 const int PWM_PIN = 18;
 const int TACH_PIN = 27;
+const int OLED_SDA_PIN = 21;
+const int OLED_SCL_PIN = 22;
+const uint8_t OLED_I2C_ADDRESS = 0x3C;
+const int OLED_WIDTH = 128;
+const int OLED_HEIGHT = 64;
 
 const int PWM_FREQ = 25000;
 const int PWM_RES = 8;
@@ -24,6 +31,9 @@ const float RPM_KP = 0.03f;
 const float RPM_KI = 0.005f;
 const float RPM_DEADBAND = 40.0f;
 const float MIN_RUNNING_DUTY_PERCENT = 20.0f;
+
+Adafruit_SSD1306 display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
+bool displayReady = false;
 
 portMUX_TYPE tachMux = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t tachPulseCount = 0;
@@ -96,9 +106,52 @@ int calculateDutyPercent(float targetRpm, float measuredRpm) {
                    static_cast<int>(MIN_RUNNING_DUTY_PERCENT), 100);
 }
 
+void updateOledDisplay(bool temperatureValid, float temperatureC,
+                       float targetRpm, float measuredRpm) {
+  if (!displayReady) {
+    return;
+  }
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.setTextSize(2);
+  display.print("Temp:");
+  if (temperatureValid) {
+    display.print(temperatureC, 1);
+    display.println("C");
+  } else {
+    display.println("Sensor error");
+  }
+
+  display.print("PWM:");
+  display.print(currentDutyPercent);
+  display.println("%");
+
+  //display.print("Target RPM: ");
+  //display.println(targetRpm, 0);
+
+  display.print("RPM:");
+  display.println(measuredRpm, 0);
+  display.display();
+}
+
 void setup() {
   Serial.begin(115200);
   initializeDHT11();
+
+  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
+  displayReady = display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS);
+  if (displayReady) {
+    display.clearDisplay();
+    display.setTextSize(1);
+    display.setTextColor(SSD1306_WHITE);
+    display.setCursor(0, 0);
+    display.println("Fan controller");
+    display.println("Waiting for readings");
+    display.display();
+  } else {
+    Serial.println("ERROR: OLED initialization failed; continuing without display.");
+  }
 
   pinMode(TACH_PIN, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TACH_PIN), tachISR, FALLING);
@@ -136,6 +189,7 @@ void loop() {
     const float targetRpm =
         targetRpmForTemperature(controlTemperatureC);
     setFanDutyPercent(calculateDutyPercent(targetRpm, currentRpm));
+    updateOledDisplay(temperatureValid, temperatureC, targetRpm, currentRpm);
 
     Serial.print("Temperature: ");
     if (temperatureValid) {
